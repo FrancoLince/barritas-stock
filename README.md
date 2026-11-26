@@ -1,6 +1,6 @@
 # Barritas App — Vercel
 
-Aplicación Flask para control de stock, compras, clientes, ventas, precios y balance.
+Aplicación Flask para control de stock, compras, clientes, ventas, precios y balance. Las ventas con pagos parciales permiten registrar abonos libres en efectivo o transferencia y consultar el historial y saldo pendiente, sin fijar una cantidad de cuotas ni vencimientos.
 
 ## Deploy en Vercel
 

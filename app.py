@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+from calendar import monthrange
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import os
 import json
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify
@@ -7,7 +9,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from database import db, init_db
 from models import (
     TipoCliente, Producto, PrecioProducto, Compra, DetalleCompra, 
-    Cliente, Venta, DetalleVenta, User, Caja, MovimientoCaja
+    Cliente, Venta, DetalleVenta, User, Caja, MovimientoCaja, Cuota, PagoCuota, PagoVenta
 )
 
 app = Flask(__name__)
@@ -72,6 +74,30 @@ def registrar_movimiento_caja(tipo, medio, monto, concepto):
             concepto=concepto
         )
         db.session.add(mov)
+
+
+def crear_plan_cuotas(venta, cantidad):
+    total_centavos = int(
+        (Decimal(str(venta.total)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) * 100
+    )
+    if cantidad > total_centavos:
+        raise ValueError("La cantidad de cuotas no puede superar los centavos del total de la venta.")
+
+    monto_base, resto = divmod(total_centavos, cantidad)
+    fecha_base = venta.fecha.date() if venta.fecha else datetime.now().date()
+
+    for indice in range(cantidad):
+        mes_indice = fecha_base.month - 1 + indice + 1
+        anio = fecha_base.year + mes_indice // 12
+        mes = mes_indice % 12 + 1
+        dia = min(fecha_base.day, monthrange(anio, mes)[1])
+        monto_centavos = monto_base + (1 if indice < resto else 0)
+        db.session.add(Cuota(
+            venta_id=venta.id,
+            numero=indice + 1,
+            fecha_vencimiento=datetime(anio, mes, dia).date(),
+            monto=Decimal(monto_centavos) / 100
+        ))
 
 
 # --- INICIALIZACIÓN DE DATOS (SEED) ---
@@ -143,7 +169,11 @@ def index():
 
     ventas_cobradas = [
         v for v in ventas_list 
-        if v.observaciones and any(estado in v.observaciones for estado in ['Efectivo', 'Transferencia', 'Mixto'])
+        if v.observaciones and (
+            any(estado in v.observaciones for estado in ['Efectivo', 'Transferencia', 'Mixto'])
+            or (v.observaciones == 'Cuotas' and v.saldo_cuotas == 0)
+            or (v.observaciones == 'Pagos parciales' and v.saldo_pendiente == 0)
+        )
     ]
 
     total_cajas_stock = sum(p.stock_cajas for p in productos)
@@ -216,7 +246,7 @@ def movimiento_caja():
     monto = float(request.form.get('monto', 0.0) or 0.0)
     concepto_input = request.form.get('concepto', '').strip()
 
-    if monto <= 0:
+    if not monto.is_finite() or monto <= 0:
         flash("El monto debe ser mayor a 0.", "warning")
         return redirect(url_for('caja'))
 
@@ -710,6 +740,20 @@ def ventas():
     if request.method == 'POST':
         cliente_id = int(request.form.get('cliente_id'))
         observaciones = request.form.get('observaciones')
+        estados_validos = {'Efectivo', 'Transferencia', 'Mixto', 'Debiendo', 'En Proceso', 'Cuotas', 'Pagos parciales'}
+        if observaciones not in estados_validos:
+            flash("Seleccione un método de pago válido.", "danger")
+            return redirect(url_for('ventas'))
+
+        cantidad_cuotas = None
+        if observaciones == 'Cuotas':
+            try:
+                cantidad_cuotas = int(request.form.get('cantidad_cuotas', ''))
+            except (TypeError, ValueError):
+                cantidad_cuotas = 0
+            if not 1 <= cantidad_cuotas <= 60:
+                flash("La cantidad de cuotas debe estar entre 1 y 60.", "danger")
+                return redirect(url_for('ventas'))
         
         carrito_raw = request.form.get('carrito_json')
         items = json.loads(carrito_raw) if carrito_raw else []
@@ -799,6 +843,13 @@ def ventas():
                 caja_obj.saldo_transferencia = float(caja_obj.saldo_transferencia or 0) + total_venta
                 registrar_movimiento_caja('Ingreso', 'Transferencia', total_venta, f'Venta #{nueva_venta.id}')
 
+            elif observaciones == 'Cuotas':
+                if total_venta <= 0:
+                    db.session.rollback()
+                    flash("El total de la venta debe ser mayor a cero para crear cuotas.", "danger")
+                    return redirect(url_for('ventas'))
+                crear_plan_cuotas(nueva_venta, cantidad_cuotas)
+
             else:
                 nueva_venta.monto_efectivo = 0.0
                 nueva_venta.monto_transferencia = 0.0
@@ -829,6 +880,8 @@ def ventas():
         'Mixto': sum(float(v.total or 0) for v in todas_las_ventas if v.observaciones and 'Mixto' in v.observaciones),
         'Debiendo': sum(float(v.total or 0) for v in todas_las_ventas if v.observaciones and 'Debiendo' in v.observaciones),
         'En Proceso': sum(float(v.total or 0) for v in todas_las_ventas if v.observaciones and 'En Proceso' in v.observaciones),
+        'Cuotas': sum(float(v.saldo_cuotas) for v in todas_las_ventas if v.observaciones == 'Cuotas'),
+        'Pagos parciales': sum(float(v.saldo_pendiente) for v in todas_las_ventas if v.observaciones == 'Pagos parciales'),
     }
 
     return render_template(
@@ -841,12 +894,166 @@ def ventas():
     )
 
 
+@app.route('/ventas/<int:venta_id>/cuotas')
+@login_required
+def cuotas_venta(venta_id):
+    venta = db.session.get(Venta, venta_id) or db.first_or_404(Venta, venta_id)
+    if venta.observaciones != 'Cuotas':
+        flash("Esta venta no tiene un plan de cuotas.", "warning")
+        return redirect(url_for('ventas'))
+
+    return render_template(
+        'cuotas_venta.html',
+        venta=venta,
+        cuotas=sorted(venta.cuotas, key=lambda cuota: cuota.numero),
+        hoy=datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=-3))).date()
+    )
+
+
+@app.route('/ventas/<int:venta_id>/cuotas/<int:cuota_id>/pago', methods=['POST'])
+@login_required
+def registrar_pago_cuota(venta_id, cuota_id):
+    venta = db.session.get(Venta, venta_id) or db.first_or_404(Venta, venta_id)
+    cuota = db.session.get(Cuota, cuota_id) or db.first_or_404(Cuota, cuota_id)
+    if venta.observaciones != 'Cuotas' or cuota.venta_id != venta.id:
+        flash("La cuota no pertenece a esta venta.", "danger")
+        return redirect(url_for('ventas'))
+
+    medio_pago = request.form.get('medio_pago')
+    if medio_pago not in {'Efectivo', 'Transferencia'}:
+        flash("Seleccione efectivo o transferencia como medio de pago.", "danger")
+        return redirect(url_for('cuotas_venta', venta_id=venta.id))
+
+    try:
+        monto = Decimal(request.form.get('monto', '').strip()).quantize(
+            Decimal('0.01'), rounding=ROUND_HALF_UP
+        )
+    except (InvalidOperation, AttributeError):
+        monto = Decimal('0.00')
+
+    if monto <= 0:
+        flash("El pago debe ser un monto mayor a cero.", "danger")
+        return redirect(url_for('cuotas_venta', venta_id=venta.id))
+    if monto > cuota.saldo_pendiente:
+        flash("El pago supera el saldo pendiente de esta cuota.", "danger")
+        return redirect(url_for('cuotas_venta', venta_id=venta.id))
+
+    try:
+        caja_obj = obtener_o_crear_caja()
+        if medio_pago == 'Efectivo':
+            caja_obj.saldo_efectivo = Decimal(str(caja_obj.saldo_efectivo or 0)) + monto
+        else:
+            caja_obj.saldo_transferencia = Decimal(str(caja_obj.saldo_transferencia or 0)) + monto
+
+        pago = PagoCuota(cuota_id=cuota.id, medio_pago=medio_pago, monto=monto)
+        db.session.add(pago)
+        registrar_movimiento_caja(
+            'Ingreso',
+            medio_pago,
+            monto,
+            f'Pago cuota {cuota.numero}/{len(venta.cuotas)} Venta #{venta.id}'
+        )
+        db.session.commit()
+        flash("Pago de cuota registrado correctamente.", "success")
+    except Exception as e:
+        db.session.rollback()
+        flash(f"Error al registrar el pago: {str(e)}", "danger")
+
+    return redirect(url_for('cuotas_venta', venta_id=venta.id))
+
+
+@app.route('/ventas/<int:venta_id>/abonos')
+@login_required
+def pagos_parciales_venta(venta_id):
+    venta = db.session.get(Venta, venta_id) or db.first_or_404(Venta, venta_id)
+    if venta.observaciones != 'Pagos parciales':
+        flash("Esta venta no está registrada para pagos parciales.", "warning")
+        return redirect(url_for('ventas'))
+
+    return render_template(
+        'pagos_venta.html',
+        venta=venta,
+        pagos=sorted(venta.pagos_parciales, key=lambda pago: pago.fecha, reverse=True)
+    )
+
+
+@app.route('/ventas/<int:venta_id>/abonos/registrar', methods=['POST'])
+@login_required
+def registrar_abono_venta(venta_id):
+    venta = db.session.get(Venta, venta_id) or db.first_or_404(Venta, venta_id)
+    if venta.observaciones != 'Pagos parciales':
+        flash("Esta venta no está registrada para pagos parciales.", "warning")
+        return redirect(url_for('ventas'))
+
+    medio_pago = request.form.get('medio_pago')
+    if medio_pago not in {'Efectivo', 'Transferencia'}:
+        flash("Seleccione efectivo o transferencia como medio de pago.", "danger")
+        return redirect(url_for('pagos_parciales_venta', venta_id=venta.id))
+
+    try:
+        monto = Decimal(request.form.get('monto', '').strip()).quantize(
+            Decimal('0.01'), rounding=ROUND_HALF_UP
+        )
+    except (InvalidOperation, AttributeError):
+        monto = Decimal('0.00')
+
+    if not monto.is_finite() or monto <= 0:
+        flash("El abono debe ser un monto mayor a cero.", "danger")
+        return redirect(url_for('pagos_parciales_venta', venta_id=venta.id))
+    if monto > venta.saldo_pendiente:
+        flash("El abono supera el saldo pendiente de la venta.", "danger")
+        return redirect(url_for('pagos_parciales_venta', venta_id=venta.id))
+
+    try:
+        caja_obj = obtener_o_crear_caja()
+        if medio_pago == 'Efectivo':
+            caja_obj.saldo_efectivo = Decimal(str(caja_obj.saldo_efectivo or 0)) + monto
+        else:
+            caja_obj.saldo_transferencia = Decimal(str(caja_obj.saldo_transferencia or 0)) + monto
+
+        db.session.add(PagoVenta(
+            venta_id=venta.id,
+            medio_pago=medio_pago,
+            monto=monto
+        ))
+        registrar_movimiento_caja(
+            'Ingreso',
+            medio_pago,
+            monto,
+            f'Abono Venta #{venta.id}'
+        )
+        db.session.commit()
+        flash("Abono registrado correctamente.", "success")
+    except Exception as e:
+        db.session.rollback()
+        flash(f"Error al registrar el abono: {str(e)}", "danger")
+
+    return redirect(url_for('pagos_parciales_venta', venta_id=venta.id))
+
+
 @app.route('/ventas/<int:venta_id>/editar', methods=['GET', 'POST'])
 @login_required
 def editar_venta(venta_id):
     venta = db.session.get(Venta, venta_id) or db.first_or_404(Venta, venta_id)
+    if venta.observaciones == 'Cuotas' and any(cuota.pagos for cuota in venta.cuotas):
+        flash("No se puede editar una venta con cuotas que ya tienen pagos registrados.", "warning")
+        return redirect(url_for('cuotas_venta', venta_id=venta.id))
+    if venta.observaciones == 'Pagos parciales' and venta.pagos_parciales:
+        flash("No se puede editar una venta que ya tiene abonos registrados.", "warning")
+        return redirect(url_for('pagos_parciales_venta', venta_id=venta.id))
 
     if request.method == 'POST':
+        observaciones = request.form.get('observaciones')
+        cantidad_cuotas = None
+        if observaciones == 'Cuotas':
+            try:
+                cantidad_cuotas = int(request.form.get('cantidad_cuotas', ''))
+            except (TypeError, ValueError):
+                cantidad_cuotas = 0
+            if not 1 <= cantidad_cuotas <= 60:
+                flash("La cantidad de cuotas debe estar entre 1 y 60.", "danger")
+                return redirect(url_for('editar_venta', venta_id=venta.id))
+
         try:
             caja_obj = obtener_o_crear_caja()
 
@@ -862,7 +1069,6 @@ def editar_venta(venta_id):
                     registrar_movimiento_caja('Egreso', 'Transferencia', tr_prev, f'Edición Venta #{venta.id} (Reversión)')
 
             venta.cliente_id = int(request.form.get('cliente_id'))
-            observaciones = request.form.get('observaciones')
             venta.observaciones = observaciones
 
             nuevo_total = 0.0
@@ -925,9 +1131,21 @@ def editar_venta(venta_id):
                 caja_obj.saldo_transferencia = float(caja_obj.saldo_transferencia or 0) + nuevo_total
                 registrar_movimiento_caja('Ingreso', 'Transferencia', nuevo_total, f'Edición Venta #{venta.id}')
 
+            elif observaciones == 'Cuotas':
+                if nuevo_total <= 0:
+                    db.session.rollback()
+                    flash("El total de la venta debe ser mayor a cero para crear cuotas.", "danger")
+                    return redirect(url_for('editar_venta', venta_id=venta.id))
+                venta.monto_efectivo = 0.0
+                venta.monto_transferencia = 0.0
+                venta.cuotas.clear()
+                db.session.flush()
+                crear_plan_cuotas(venta, cantidad_cuotas)
+
             else:
                 venta.monto_efectivo = 0.0
                 venta.monto_transferencia = 0.0
+                venta.cuotas.clear()
 
             db.session.commit()
             flash("Venta modificada con éxito.", "success")
@@ -964,6 +1182,31 @@ def eliminar_venta(venta_id):
         if m_tr > 0:
             registrar_movimiento_caja('Egreso', 'Transferencia', m_tr, f'Anulación Venta #{venta.id}')
 
+    for cuota in venta.cuotas:
+        for pago in cuota.pagos:
+            if pago.medio_pago == 'Efectivo':
+                caja_obj.saldo_efectivo = float(caja_obj.saldo_efectivo or 0) - float(pago.monto)
+            elif pago.medio_pago == 'Transferencia':
+                caja_obj.saldo_transferencia = float(caja_obj.saldo_transferencia or 0) - float(pago.monto)
+            registrar_movimiento_caja(
+                'Egreso',
+                pago.medio_pago,
+                pago.monto,
+                f'Anulación Venta #{venta.id} - pago de cuota'
+            )
+
+    for pago in venta.pagos_parciales:
+        if pago.medio_pago == 'Efectivo':
+            caja_obj.saldo_efectivo = float(caja_obj.saldo_efectivo or 0) - float(pago.monto)
+        elif pago.medio_pago == 'Transferencia':
+            caja_obj.saldo_transferencia = float(caja_obj.saldo_transferencia or 0) - float(pago.monto)
+        registrar_movimiento_caja(
+            'Egreso',
+            pago.medio_pago,
+            pago.monto,
+            f'Anulación Venta #{venta.id} - abono'
+        )
+
     db.session.delete(venta)
     db.session.commit()
     flash("Venta eliminada, stock devuelto y saldo ajustado en caja.", "info")
@@ -996,7 +1239,11 @@ def balance():
 
     ventas_cobradas = [
         v for v in ventas_filtradas 
-        if v.observaciones and any(metodo in v.observaciones for metodo in ['Efectivo', 'Transferencia', 'Mixto'])
+        if v.observaciones and (
+            any(metodo in v.observaciones for metodo in ['Efectivo', 'Transferencia', 'Mixto'])
+            or (v.observaciones == 'Cuotas' and v.saldo_cuotas == 0)
+            or (v.observaciones == 'Pagos parciales' and v.saldo_pendiente == 0)
+        )
     ]
 
     ingresos = sum(float(v.total or 0) for v in ventas_cobradas)

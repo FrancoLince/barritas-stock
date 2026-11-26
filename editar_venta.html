@@ -1,0 +1,103 @@
+{% extends 'base.html' %}
+
+{% block title %}Editar Venta | Barritas ERP{% endblock %}
+{% block page_title %}Editar Venta #{{ venta.id }}{% endblock %}
+
+{% block content %}
+<div class="erp-card">
+    <div class="mb-3 text-muted">
+        Fecha original: {{ venta.fecha.strftime('%d/%m/%Y %H:%M') if venta.fecha else '-' }}
+    </div>
+
+    <form action="{{ url_for('editar_venta', venta_id=venta.id) }}" method="POST">
+        <div class="row mb-3 g-3">
+            <div class="col-md-6">
+                <label for="cliente_id" class="form-label fw-bold">Cliente</label>
+                <select name="cliente_id" id="cliente_id" class="form-select" required>
+                    {% for c in clientes %}
+                        <option value="{{ c.id }}" {% if c.id == venta.cliente_id %}selected{% endif %}>
+                            {{ c.nombre }} ({{ c.tipo_rel.nombre }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-md-6">
+                <label for="observaciones" class="form-label fw-bold">Estado / Método de Pago</label>
+                <select name="observaciones" id="observaciones" class="form-select" required onchange="toggleMixto(this.value)">
+                    <option value="Efectivo" {% if 'Efectivo' in (venta.observaciones or '') %}selected{% endif %}>Efectivo</option>
+                    <option value="Transferencia" {% if 'Transferencia' in (venta.observaciones or '') %}selected{% endif %}>Transferencia</option>
+                    <option value="Mixto" {% if 'Mixto' in (venta.observaciones or '') %}selected{% endif %}>Mixto</option>
+                    <option value="Debiendo" {% if 'Debiendo' in (venta.observaciones or '') %}selected{% endif %}>Debiendo</option>
+                    <option value="En Proceso" {% if 'En Proceso' in (venta.observaciones or '') %}selected{% endif %}>En Proceso</option>
+                    <option value="Cuotas" {% if venta.observaciones == 'Cuotas' %}selected{% endif %}>A cuotas</option>
+                    <option value="Pagos parciales" {% if venta.observaciones == 'Pagos parciales' %}selected{% endif %}>Pagos parciales</option>
+                </select>
+            </div>
+        </div>
+
+        <div id="contenedor_cuotas" class="row mb-3 g-3 {% if venta.observaciones != 'Cuotas' %}d-none{% endif %}">
+            <div class="col-md-6">
+                <label for="cantidad_cuotas" class="form-label fw-bold">Cantidad de cuotas mensuales</label>
+                <input type="number" id="cantidad_cuotas" name="cantidad_cuotas" class="form-control" min="1" max="60" value="{{ venta.cuotas|length or 3 }}">
+                <small class="text-muted">Vencen cada mes, a partir del mes siguiente.</small>
+            </div>
+        </div>
+
+        <!-- Contenedor desplegable para Pago Mixto -->
+        <div id="contenedor_mixto" class="row mb-3 g-3 p-3 bg-light border rounded {% if 'Mixto' not in (venta.observaciones or '') %}d-none{% endif %}">
+            <div class="col-md-6">
+                <label for="monto_efectivo" class="form-label fw-bold">Monto Efectivo ($)</label>
+                <input type="number" step="0.01" id="monto_efectivo" name="monto_efectivo" class="form-control" value="{{ venta.monto_efectivo or 0.0 }}">
+            </div>
+            <div class="col-md-6">
+                <label for="monto_transferencia" class="form-label fw-bold">Monto Transferencia ($)</label>
+                <input type="number" step="0.01" id="monto_transferencia" name="monto_transferencia" class="form-control" value="{{ venta.monto_transferencia or 0.0 }}">
+            </div>
+        </div>
+
+        <hr>
+
+        <h5>Productos Vendidos</h5>
+        <p class="small text-muted">Ajustá las cantidades o precios por caja según corresponda. El stock se recalculará automáticamente.</p>
+
+        {% for d in venta.detalles %}
+        <div class="row align-items-center mb-3 p-3 bg-light rounded g-2">
+            <div class="col-md-5">
+                <strong>{{ d.producto.nombre }} - {{ d.producto.sabor }}</strong>
+            </div>
+            <div class="col-md-3">
+                <label for="cantidad_{{ d.id }}" class="form-label form-label-sm">Cantidad Cajas</label>
+                <input type="number" id="cantidad_{{ d.id }}" name="cantidad_{{ d.id }}" class="form-control" min="1" value="{{ d.cantidad_cajas }}" required>
+            </div>
+            <div class="col-md-4">
+                <label for="precio_{{ d.id }}" class="form-label form-label-sm">Precio por Caja ($)</label>
+                <input type="number" id="precio_{{ d.id }}" step="0.01" name="precio_{{ d.id }}" class="form-control" value="{{ d.precio_por_caja }}" required>
+            </div>
+        </div>
+        {% endfor %}
+
+        <div class="d-flex justify-content-between mt-4">
+            <a href="{{ url_for('ventas') }}" class="btn btn-outline-secondary">Cancelar</a>
+            <button type="submit" class="btn btn-primary">Guardar Cambios</button>
+        </div>
+    </form>
+</div>
+
+<script>
+function toggleMixto(valor) {
+    const contenedor = document.getElementById('contenedor_mixto');
+    const contenedorCuotas = document.getElementById('contenedor_cuotas');
+    if (valor === 'Mixto') {
+        contenedor.classList.remove('d-none');
+    } else {
+        contenedor.classList.add('d-none');
+    }
+    if (valor === 'Cuotas') {
+        contenedorCuotas.classList.remove('d-none');
+    } else {
+        contenedorCuotas.classList.add('d-none');
+    }
+}
+</script>
+{% endblock %}

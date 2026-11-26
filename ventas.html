@@ -1,0 +1,234 @@
+{% extends 'base.html' %}
+
+{% block title %}Ventas | Barritas ERP{% endblock %}
+{% block page_title %}Registrar Venta Multiproducto{% endblock %}
+
+{% block content %}
+<div class="erp-card mb-4">
+    <form id="formVenta" action="{{ url_for('ventas') }}" method="POST">
+        <div class="row g-3 mb-3">
+            <div class="col-md-6">
+                <label for="cliente_id" class="form-label fw-bold">Cliente</label>
+                <select name="cliente_id" id="cliente_id" class="form-select" required>
+                    <option value="">Seleccione un cliente...</option>
+                    {% for c in clientes %}
+                        <option value="{{ c.id }}">{{ c.nombre }} ({{ c.tipo_rel.nombre }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label for="observaciones" class="form-label fw-bold">Estado / Método de Pago</label>
+                <select name="observaciones" id="observaciones" class="form-select" required>
+                    <option value="Efectivo">Efectivo</option>
+                    <option value="Transferencia">Transferencia</option>
+                    <option value="Mixto">Mixto (Efectivo + Transferencia)</option>
+                    <option value="Debiendo">Debiendo</option>
+                    <option value="En Proceso">En Proceso</option>
+                    <option value="Pagos parciales">Pagos parciales (abonos libres)</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="row g-3 mb-3 d-none" id="bloquePagoMixto">
+            <div class="col-md-6">
+                <label for="monto_efectivo" class="form-label fw-bold text-success">Monto en Efectivo ($)</label>
+                <input type="number" step="0.01" name="monto_efectivo" id="monto_efectivo" class="form-control" placeholder="0.00" value="0">
+            </div>
+            <div class="col-md-6">
+                <label for="monto_transferencia" class="form-label fw-bold text-primary">Monto en Transferencia ($)</label>
+                <input type="number" step="0.01" name="monto_transferencia" id="monto_transferencia" class="form-control" placeholder="0.00" value="0">
+            </div>
+        </div>
+
+        <hr class="my-4">
+
+        <h5 class="mb-3">Agregar Productos</h5>
+        <div class="row g-3 align-items-end mb-3">
+            <div class="col-md-4">
+                <label for="producto_id" class="form-label">Producto</label>
+                <select id="producto_id" class="form-select">
+                    <option value="">Seleccione un producto...</option>
+                    {% for p in productos %}
+                        <option value="{{ p.id }}" data-stock="{{ p.stock_cajas }}">{{ p.nombre }} - {{ p.sabor }} (Stock: {{ p.stock_cajas }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label for="cantidad_cajas" class="form-label">Cantidad Cajas</label>
+                <input type="number" id="cantidad_cajas" class="form-control" min="1" value="1">
+            </div>
+            <div class="col-md-3">
+                <label for="precio_por_caja" class="form-label">Precio por Caja ($)</label>
+                <input type="number" step="0.01" id="precio_por_caja" class="form-control" placeholder="0.00">
+            </div>
+            <div class="col-md-3">
+                <button type="button" id="btnAgregarItem" class="btn btn-secondary w-100">+ Agregar Ítem</button>
+            </div>
+        </div>
+
+        <div class="table-responsive mb-3">
+            <table class="table table-bordered align-middle" id="tablaCarrito">
+                <thead class="table-light">
+                    <tr>
+                        <th>Producto</th>
+                        <th>Cantidad</th>
+                        <th>Precio C/U</th>
+                        <th>Subtotal</th>
+                        <th class="text-center">Acción</th>
+                    </tr>
+                </thead>
+                <tbody>
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <th colspan="3" class="text-end">TOTAL DE LA VENTA:</th>
+                        <th id="totalVenta">$0.00</th>
+                        <th></th>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+
+        <input type="hidden" name="carrito_json" id="carrito_json">
+
+        <button type="submit" class="btn btn-success btn-lg w-100 mt-2">Registrar Venta</button>
+    </form>
+</div>
+
+<div class="erp-card mb-4">
+    <div class="card-header-custom mb-3">
+        <h4>Resumen de Montos por Estado</h4>
+    </div>
+    <div class="row g-3">
+        <div class="col-md">
+            <div class="card border-success text-center shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">Efectivo Total</h6>
+                    <h4 class="card-title text-success mb-0" id="montoEfectivo">$0.00</h4>
+                </div>
+            </div>
+        </div>
+        <div class="col-md">
+            <div class="card border-primary text-center shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">Transferencia Total</h6>
+                    <h4 class="card-title text-primary mb-0" id="montoTransferencia">$0.00</h4>
+                </div>
+            </div>
+        </div>
+        <div class="col-md">
+            <div class="card border-danger text-center shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">Debiendo</h6>
+                    <h4 class="card-title text-danger mb-0" id="montoDebiendo">$0.00</h4>
+                </div>
+            </div>
+        </div>
+        <div class="col-md">
+            <div class="card border-warning text-center shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">En Proceso</h6>
+                    <h4 class="card-title text-warning mb-0" id="montoEnProceso">$0.00</h4>
+                </div>
+            </div>
+        </div>
+        <div class="col-md">
+            <div class="card border-info text-center shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">Saldo pendiente en abonos</h6>
+                    <h4 class="card-title text-info mb-0" id="montoPendiente">$0.00</h4>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="erp-card">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h3>Historial de Ventas</h3>
+
+        <div class="d-flex align-items-center gap-2 max-w-320">
+            <label for="filtroEstadoTabla" class="form-label mb-0 fw-bold text-nowrap">Filtrar Estado:</label>
+            <select id="filtroEstadoTabla" class="form-select form-select-sm">
+                <option value="todos">Todos</option>
+                <option value="Efectivo">Efectivo</option>
+                <option value="Transferencia">Transferencia</option>
+                <option value="Mixto">Mixto</option>
+                <option value="Debiendo">Debiendo</option>
+                <option value="En Proceso">En Proceso</option>
+                <option value="Cuotas">A cuotas</option>
+                <option value="Pagos parciales">Pagos parciales</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle" id="tablaHistorialVentas">
+            <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>Cliente</th>
+                    <th>Detalle de Productos</th>
+                    <th>Total</th>
+                    <th>Estado</th>
+                    <th class="text-end">Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for v in ventas %}
+                <tr data-estado="{{ v.observaciones or '-' }}" 
+                    data-total="{{ v.total | default(0) }}"
+                    data-efectivo="{{ v.monto_efectivo or (v.total if v.observaciones == 'Efectivo' else (v.abonos_efectivo if v.observaciones == 'Pagos parciales' else v.cuotas_pagadas_efectivo)) }}"
+                    data-transferencia="{{ v.monto_transferencia or (v.total if v.observaciones == 'Transferencia' else (v.abonos_transferencia if v.observaciones == 'Pagos parciales' else v.cuotas_pagadas_transferencia)) }}"
+                    data-saldo-pendiente="{{ v.saldo_pendiente if v.observaciones == 'Pagos parciales' else (v.saldo_cuotas if v.observaciones == 'Cuotas' else 0) }}">
+                    <td>{{ v.fecha.strftime('%d/%m/%Y %H:%M') if v.fecha else '-' }}</td>
+                    <td>{{ v.cliente.nombre }}</td>
+                    <td>
+                        <ul class="mb-0 ps-3">
+                            {% for d in v.detalles %}
+                                <li>{{ d.cantidad_cajas }}x {{ d.producto.nombre }} ({{ d.producto.sabor }}) - ${{ "{:,.2f}".format(d.subtotal | default(0)) }}</li>
+                            {% endfor %}
+                        </ul>
+                    </td>
+                    <td><strong>${{ "{:,.2f}".format(v.total | default(0)) }}</strong></td>
+                    <td>
+                        <span class="badge bg-info text-dark">
+                            {% if v.observaciones == 'Pagos parciales' and v.saldo_pendiente == 0 %}Pagada{% else %}{{ v.observaciones or '-' }}{% endif %}
+                        </span>
+                        {% if v.observaciones == 'Mixto' %}
+                            <br><small class="text-muted">(Ef: ${{ "{:,.2f}".format(v.monto_efectivo | default(0)) }} | Tr: ${{ "{:,.2f}".format(v.monto_transferencia | default(0)) }})</small>
+                        {% endif %}
+                        {% if v.observaciones == 'Pagos parciales' %}
+                            <br><small class="text-muted">Abonado: ${{ "{:,.2f}".format(v.total_abonado | float) }} | Pendiente: ${{ "{:,.2f}".format(v.saldo_pendiente | float) }}</small>
+                        {% elif v.observaciones == 'Cuotas' %}
+                            <br><small class="text-muted">Pagado: ${{ "{:,.2f}".format((v.total - v.saldo_cuotas) | float) }} | Pendiente: ${{ "{:,.2f}".format(v.saldo_cuotas | float) }}</small>
+                        {% endif %}
+                    </td>
+                    <td class="text-end">
+                        <div class="d-inline-flex gap-1">
+                            {% if v.observaciones == 'Pagos parciales' %}
+                                <a href="{{ url_for('pagos_parciales_venta', venta_id=v.id) }}" class="btn btn-sm btn-outline-primary">
+                                    {{ 'Registrar abono' if v.saldo_pendiente > 0 else 'Ver abonos' }}
+                                </a>
+                            {% elif v.observaciones == 'Cuotas' %}
+                                <a href="{{ url_for('cuotas_venta', venta_id=v.id) }}" class="btn btn-sm btn-outline-primary">Ver cuotas</a>
+                            {% endif %}
+                            {% if (v.observaciones != 'Cuotas' and v.observaciones != 'Pagos parciales') or (v.observaciones == 'Cuotas' and (v.cuotas_pagadas_efectivo + v.cuotas_pagadas_transferencia == 0)) or (v.observaciones == 'Pagos parciales' and not v.pagos_parciales) %}
+                                <a href="{{ url_for('editar_venta', venta_id=v.id) }}" class="btn btn-sm btn-outline-warning">Editar</a>
+                            {% endif %}
+                            <form action="{{ url_for('eliminar_venta', venta_id=v.id) }}" method="POST" data-confirm="¿Seguro deseas eliminar esta venta? Se devolverá el stock y se ajustará la caja si hubo pagos." class="d-inline">
+                                <button type="submit" class="btn btn-sm btn-outline-danger">Eliminar</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="6" class="text-center text-muted">No hay ventas registradas.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

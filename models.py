@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal
 from database import db
 from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -125,6 +126,95 @@ class Venta(db.Model):
     detalles = db.relationship('DetalleVenta', backref='venta', cascade="all, delete-orphan", lazy=True)
     monto_efectivo = db.Column(db.Numeric(10, 2), default=0.0)
     monto_transferencia = db.Column(db.Numeric(10, 2), default=0.0)
+    cuotas = db.relationship('Cuota', backref='venta', cascade="all, delete-orphan", lazy=True)
+    pagos_parciales = db.relationship('PagoVenta', backref='venta', cascade="all, delete-orphan", lazy=True)
+
+    @property
+    def cuotas_pagadas_efectivo(self):
+        return sum(
+            (pago.monto for cuota in self.cuotas for pago in cuota.pagos if pago.medio_pago == 'Efectivo'),
+            Decimal('0.00')
+        )
+
+    @property
+    def cuotas_pagadas_transferencia(self):
+        return sum(
+            (pago.monto for cuota in self.cuotas for pago in cuota.pagos if pago.medio_pago == 'Transferencia'),
+            Decimal('0.00')
+        )
+
+    @property
+    def saldo_cuotas(self):
+        return sum((cuota.saldo_pendiente for cuota in self.cuotas), Decimal('0.00'))
+
+    @property
+    def total_abonado(self):
+        return sum((pago.monto for pago in self.pagos_parciales), Decimal('0.00'))
+
+    @property
+    def saldo_pendiente(self):
+        return max(self.total - self.total_abonado, Decimal('0.00'))
+
+    @property
+    def abonos_efectivo(self):
+        return sum(
+            (pago.monto for pago in self.pagos_parciales if pago.medio_pago == 'Efectivo'),
+            Decimal('0.00')
+        )
+
+    @property
+    def abonos_transferencia(self):
+        return sum(
+            (pago.monto for pago in self.pagos_parciales if pago.medio_pago == 'Transferencia'),
+            Decimal('0.00')
+        )
+
+
+class Cuota(db.Model):
+    __tablename__ = 'cuota'
+
+    id = db.Column(db.Integer, primary_key=True)
+    venta_id = db.Column(db.Integer, db.ForeignKey('venta.id'), nullable=False)
+    numero = db.Column(db.Integer, nullable=False)
+    fecha_vencimiento = db.Column(db.Date, nullable=False)
+    monto = db.Column(db.Numeric(10, 2), nullable=False)
+    pagos = db.relationship('PagoCuota', backref='cuota', cascade="all, delete-orphan", lazy=True)
+
+    @property
+    def total_pagado(self):
+        return sum((pago.monto for pago in self.pagos), Decimal('0.00'))
+
+    @property
+    def saldo_pendiente(self):
+        return max(self.monto - self.total_pagado, Decimal('0.00'))
+
+    @property
+    def estado(self):
+        if self.saldo_pendiente <= 0:
+            return 'Pagada'
+        if self.total_pagado > 0:
+            return 'Parcial'
+        return 'Pendiente'
+
+
+class PagoCuota(db.Model):
+    __tablename__ = 'pago_cuota'
+
+    id = db.Column(db.Integer, primary_key=True)
+    cuota_id = db.Column(db.Integer, db.ForeignKey('cuota.id'), nullable=False)
+    fecha = db.Column(db.DateTime, default=obtener_fecha_argentina, nullable=False)
+    medio_pago = db.Column(db.String(30), nullable=False)
+    monto = db.Column(db.Numeric(10, 2), nullable=False)
+
+
+class PagoVenta(db.Model):
+    __tablename__ = 'pago_venta'
+
+    id = db.Column(db.Integer, primary_key=True)
+    venta_id = db.Column(db.Integer, db.ForeignKey('venta.id'), nullable=False)
+    fecha = db.Column(db.DateTime, default=obtener_fecha_argentina, nullable=False)
+    medio_pago = db.Column(db.String(30), nullable=False)
+    monto = db.Column(db.Numeric(10, 2), nullable=False)
 
 
 class DetalleVenta(db.Model):
