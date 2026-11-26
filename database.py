@@ -9,9 +9,10 @@ def _database_uri(app):
     database_url = os.getenv("DATABASE_URL", "").strip()
 
     if database_url:
-        # Some providers still return the old postgres:// scheme.
         if database_url.startswith("postgres://"):
-            database_url = "postgresql://" + database_url[len("postgres://"):]
+            database_url = "postgresql+psycopg://" + database_url[len("postgres://"):]
+        elif database_url.startswith("postgresql://"):
+            database_url = "postgresql+psycopg://" + database_url[len("postgresql://"):]
         return database_url
 
     # Local development fallback. Vercel's filesystem is ephemeral, so
