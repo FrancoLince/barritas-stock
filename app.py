@@ -76,6 +76,15 @@ def registrar_movimiento_caja(tipo, medio, monto, concepto):
         db.session.add(mov)
 
 
+def opciones_venta_listado():
+    return (
+        joinedload(Venta.cliente),
+        selectinload(Venta.detalles).joinedload(DetalleVenta.producto),
+        selectinload(Venta.cuotas).selectinload(Cuota.pagos),
+        selectinload(Venta.pagos_parciales),
+    )
+
+
 def crear_plan_cuotas(venta, cantidad):
     total_centavos = int(
         (Decimal(str(venta.total)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) * 100
@@ -165,7 +174,11 @@ def logout():
 def index():
     productos = Producto.query.all()
     clientes_list = Cliente.query.all()
-    ventas_list = Venta.query.options(selectinload(Venta.detalles)).all()
+    ventas_list = Venta.query.options(
+        selectinload(Venta.detalles),
+        selectinload(Venta.cuotas).selectinload(Cuota.pagos),
+        selectinload(Venta.pagos_parciales)
+    ).all()
 
     ventas_cobradas = [
         v for v in ventas_list 
@@ -864,7 +877,9 @@ def ventas():
             return redirect(url_for('ventas'))
 
     estado_filtro = request.args.get('estado', 'todos')
-    todas_las_ventas = Venta.query.options(joinedload(Venta.cliente)).order_by(Venta.fecha.desc()).all()
+    todas_las_ventas = Venta.query.options(
+        *opciones_venta_listado()
+    ).order_by(Venta.fecha.desc()).all()
 
     if estado_filtro != 'todos':
         ventas_filtradas = [v for v in todas_las_ventas if v.observaciones and estado_filtro in v.observaciones]
@@ -1235,7 +1250,9 @@ def balance():
     elif filtro == 'anio':
         query = query.filter(db.extract('year', Venta.fecha) == hoy.year)
 
-    ventas_filtradas = query.order_by(Venta.fecha.desc()).all()
+    ventas_filtradas = query.options(
+        *opciones_venta_listado()
+    ).order_by(Venta.fecha.desc()).all()
 
     ventas_cobradas = [
         v for v in ventas_filtradas 

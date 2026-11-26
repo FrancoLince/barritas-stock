@@ -211,7 +211,7 @@ class PagoVenta(db.Model):
     __tablename__ = 'pago_venta'
 
     id = db.Column(db.Integer, primary_key=True)
-    venta_id = db.Column(db.Integer, db.ForeignKey('venta.id'), nullable=False)
+    venta_id = db.Column(db.Integer, db.ForeignKey('venta.id'), nullable=False, index=True)
     fecha = db.Column(db.DateTime, default=obtener_fecha_argentina, nullable=False)
     medio_pago = db.Column(db.String(30), nullable=False)
     monto = db.Column(db.Numeric(10, 2), nullable=False)
