@@ -1,0 +1,83 @@
+{% extends 'base.html' %}
+
+{% block title %}Cuotas de Venta #{{ venta.id }} | Barritas ERP{% endblock %}
+{% block page_title %}Plan de cuotas - Venta #{{ venta.id }}{% endblock %}
+
+{% block content %}
+<div class="erp-card mb-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+        <div>
+            <h4 class="mb-1">{{ venta.cliente.nombre }}</h4>
+            <div class="text-muted">Venta del {{ venta.fecha.strftime('%d/%m/%Y') if venta.fecha else '-' }}</div>
+        </div>
+        <a href="{{ url_for('ventas') }}" class="btn btn-outline-secondary">Volver a ventas</a>
+    </div>
+    <div class="row g-3 mt-2">
+        <div class="col-md-4"><strong>Total:</strong> ${{ "{:,.2f}".format(venta.total | float) }}</div>
+        <div class="col-md-4"><strong>Pagado:</strong> ${{ "{:,.2f}".format((venta.total - venta.saldo_cuotas) | float) }}</div>
+        <div class="col-md-4"><strong>Pendiente:</strong> ${{ "{:,.2f}".format(venta.saldo_cuotas | float) }}</div>
+    </div>
+</div>
+
+<div class="erp-card">
+    <div class="table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Cuota</th>
+                    <th>Vencimiento</th>
+                    <th>Importe</th>
+                    <th>Pagado</th>
+                    <th>Saldo</th>
+                    <th>Estado</th>
+                    <th>Registrar pago</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for cuota in cuotas %}
+                <tr>
+                    <td>{{ cuota.numero }} de {{ cuotas|length }}</td>
+                    <td>{{ cuota.fecha_vencimiento.strftime('%d/%m/%Y') }}</td>
+                    <td>${{ "{:,.2f}".format(cuota.monto | float) }}</td>
+                    <td>
+                        ${{ "{:,.2f}".format(cuota.total_pagado | float) }}
+                        {% for pago in cuota.pagos %}
+                            <br><small class="text-muted">{{ pago.fecha.strftime('%d/%m/%Y') }} · {{ pago.medio_pago }} · ${{ "{:,.2f}".format(pago.monto | float) }}</small>
+                        {% endfor %}
+                    </td>
+                    <td>${{ "{:,.2f}".format(cuota.saldo_pendiente | float) }}</td>
+                    <td>
+                        {% if cuota.estado != 'Pagada' and cuota.fecha_vencimiento < hoy %}
+                            <span class="badge bg-danger">Vencida</span>
+                        {% elif cuota.estado == 'Pagada' %}
+                            <span class="badge bg-success">Pagada</span>
+                        {% elif cuota.estado == 'Parcial' %}
+                            <span class="badge bg-warning text-dark">Parcial</span>
+                        {% else %}
+                            <span class="badge bg-secondary">Pendiente</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if cuota.saldo_pendiente > 0 %}
+                        <form action="{{ url_for('registrar_pago_cuota', venta_id=venta.id, cuota_id=cuota.id) }}" method="POST" class="d-flex flex-wrap gap-2">
+                            <input type="number" name="monto" class="form-control form-control-sm" style="max-width: 125px"
+                                   min="0.01" step="0.01" max="{{ cuota.saldo_pendiente }}" value="{{ cuota.saldo_pendiente }}" required aria-label="Monto a pagar">
+                            <select name="medio_pago" class="form-select form-select-sm" style="max-width: 145px" aria-label="Medio de pago">
+                                <option value="Efectivo">Efectivo</option>
+                                <option value="Transferencia">Transferencia</option>
+                            </select>
+                            <button type="submit" class="btn btn-sm btn-primary">Registrar</button>
+                        </form>
+                        {% else %}
+                            <span class="text-muted">Completa</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="text-center text-muted">Esta venta no tiene cuotas.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

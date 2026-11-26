@@ -133,6 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (observacionesSelect) {
         observacionesSelect.addEventListener('change', togglePagoMixto);
+        togglePagoMixto();
     }
 
     if (btnAgregarVenta) {
@@ -526,12 +527,14 @@ function calcularTotalesYFiltrar() {
     let totalTransferencia = 0;
     let totalDebiendo = 0;
     let totalEnProceso = 0;
+    let totalPendiente = 0;
 
     filas.forEach(fila => {
         const estadoFila = fila.getAttribute('data-estado');
         const totalFila = parseFloat(fila.getAttribute('data-total')) || 0;
         const efFila = parseFloat(fila.getAttribute('data-efectivo')) || 0;
         const trFila = parseFloat(fila.getAttribute('data-transferencia')) || 0;
+        const saldoPendiente = parseFloat(fila.getAttribute('data-saldo-pendiente')) || 0;
 
         if (!estadoFila) return;
 
@@ -540,6 +543,7 @@ function calcularTotalesYFiltrar() {
 
         if (estadoFila === 'Debiendo') totalDebiendo += totalFila;
         if (estadoFila === 'En Proceso') totalEnProceso += totalFila;
+        if (estadoFila === 'Cuotas' || estadoFila === 'Pagos parciales') totalPendiente += saldoPendiente;
 
         fila.style.display = (estadoSeleccionado === 'todos' || estadoFila === estadoSeleccionado) ? '' : 'none';
     });
@@ -548,11 +552,13 @@ function calcularTotalesYFiltrar() {
     const elemTr = document.getElementById('montoTransferencia');
     const elemDeb = document.getElementById('montoDebiendo');
     const elemProc = document.getElementById('montoEnProceso');
+    const elemPendiente = document.getElementById('montoPendiente');
 
     if (elemEf) elemEf.textContent = `$${totalEfectivo.toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
     if (elemTr) elemTr.textContent = `$${totalTransferencia.toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
     if (elemDeb) elemDeb.textContent = `$${totalDebiendo.toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
     if (elemProc) elemProc.textContent = `$${totalEnProceso.toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+    if (elemPendiente) elemPendiente.textContent = `$${totalPendiente.toLocaleString('es-AR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 }
 
 // ----------------------------------------------------

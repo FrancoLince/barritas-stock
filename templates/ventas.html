@@ -24,6 +24,7 @@
                     <option value="Mixto">Mixto (Efectivo + Transferencia)</option>
                     <option value="Debiendo">Debiendo</option>
                     <option value="En Proceso">En Proceso</option>
+                    <option value="Pagos parciales">Pagos parciales (abonos libres)</option>
                 </select>
             </div>
         </div>
@@ -99,7 +100,7 @@
         <h4>Resumen de Montos por Estado</h4>
     </div>
     <div class="row g-3">
-        <div class="col-md-3">
+        <div class="col-md">
             <div class="card border-success text-center shadow-sm">
                 <div class="card-body">
                     <h6 class="card-subtitle mb-2 text-muted">Efectivo Total</h6>
@@ -107,7 +108,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-md-3">
+        <div class="col-md">
             <div class="card border-primary text-center shadow-sm">
                 <div class="card-body">
                     <h6 class="card-subtitle mb-2 text-muted">Transferencia Total</h6>
@@ -115,7 +116,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-md-3">
+        <div class="col-md">
             <div class="card border-danger text-center shadow-sm">
                 <div class="card-body">
                     <h6 class="card-subtitle mb-2 text-muted">Debiendo</h6>
@@ -123,11 +124,19 @@
                 </div>
             </div>
         </div>
-        <div class="col-md-3">
+        <div class="col-md">
             <div class="card border-warning text-center shadow-sm">
                 <div class="card-body">
                     <h6 class="card-subtitle mb-2 text-muted">En Proceso</h6>
                     <h4 class="card-title text-warning mb-0" id="montoEnProceso">$0.00</h4>
+                </div>
+            </div>
+        </div>
+        <div class="col-md">
+            <div class="card border-info text-center shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">Saldo pendiente en abonos</h6>
+                    <h4 class="card-title text-info mb-0" id="montoPendiente">$0.00</h4>
                 </div>
             </div>
         </div>
@@ -147,6 +156,8 @@
                 <option value="Mixto">Mixto</option>
                 <option value="Debiendo">Debiendo</option>
                 <option value="En Proceso">En Proceso</option>
+                <option value="Cuotas">A cuotas</option>
+                <option value="Pagos parciales">Pagos parciales</option>
             </select>
         </div>
     </div>
@@ -167,8 +178,9 @@
                 {% for v in ventas %}
                 <tr data-estado="{{ v.observaciones or '-' }}" 
                     data-total="{{ v.total | default(0) }}"
-                    data-efectivo="{{ v.monto_efectivo or (v.total if v.observaciones == 'Efectivo' else 0) }}"
-                    data-transferencia="{{ v.monto_transferencia or (v.total if v.observaciones == 'Transferencia' else 0) }}">
+                    data-efectivo="{{ v.monto_efectivo or (v.total if v.observaciones == 'Efectivo' else (v.abonos_efectivo if v.observaciones == 'Pagos parciales' else v.cuotas_pagadas_efectivo)) }}"
+                    data-transferencia="{{ v.monto_transferencia or (v.total if v.observaciones == 'Transferencia' else (v.abonos_transferencia if v.observaciones == 'Pagos parciales' else v.cuotas_pagadas_transferencia)) }}"
+                    data-saldo-pendiente="{{ v.saldo_pendiente if v.observaciones == 'Pagos parciales' else (v.saldo_cuotas if v.observaciones == 'Cuotas' else 0) }}">
                     <td>{{ v.fecha.strftime('%d/%m/%Y %H:%M') if v.fecha else '-' }}</td>
                     <td>{{ v.cliente.nombre }}</td>
                     <td>
@@ -180,15 +192,31 @@
                     </td>
                     <td><strong>${{ "{:,.2f}".format(v.total | default(0)) }}</strong></td>
                     <td>
-                        <span class="badge bg-info text-dark">{{ v.observaciones or '-' }}</span>
+                        <span class="badge bg-info text-dark">
+                            {% if v.observaciones == 'Pagos parciales' and v.saldo_pendiente == 0 %}Pagada{% else %}{{ v.observaciones or '-' }}{% endif %}
+                        </span>
                         {% if v.observaciones == 'Mixto' %}
                             <br><small class="text-muted">(Ef: ${{ "{:,.2f}".format(v.monto_efectivo | default(0)) }} | Tr: ${{ "{:,.2f}".format(v.monto_transferencia | default(0)) }})</small>
+                        {% endif %}
+                        {% if v.observaciones == 'Pagos parciales' %}
+                            <br><small class="text-muted">Abonado: ${{ "{:,.2f}".format(v.total_abonado | float) }} | Pendiente: ${{ "{:,.2f}".format(v.saldo_pendiente | float) }}</small>
+                        {% elif v.observaciones == 'Cuotas' %}
+                            <br><small class="text-muted">Pagado: ${{ "{:,.2f}".format((v.total - v.saldo_cuotas) | float) }} | Pendiente: ${{ "{:,.2f}".format(v.saldo_cuotas | float) }}</small>
                         {% endif %}
                     </td>
                     <td class="text-end">
                         <div class="d-inline-flex gap-1">
-                            <a href="{{ url_for('editar_venta', venta_id=v.id) }}" class="btn btn-sm btn-outline-warning">Editar</a>
-                            <form action="{{ url_for('eliminar_venta', venta_id=v.id) }}" method="POST" data-confirm="¿Seguro deseas eliminar esta venta? Se devolverá el stock." class="d-inline">
+                            {% if v.observaciones == 'Pagos parciales' %}
+                                <a href="{{ url_for('pagos_parciales_venta', venta_id=v.id) }}" class="btn btn-sm btn-outline-primary">
+                                    {{ 'Registrar abono' if v.saldo_pendiente > 0 else 'Ver abonos' }}
+                                </a>
+                            {% elif v.observaciones == 'Cuotas' %}
+                                <a href="{{ url_for('cuotas_venta', venta_id=v.id) }}" class="btn btn-sm btn-outline-primary">Ver cuotas</a>
+                            {% endif %}
+                            {% if (v.observaciones != 'Cuotas' and v.observaciones != 'Pagos parciales') or (v.observaciones == 'Cuotas' and (v.cuotas_pagadas_efectivo + v.cuotas_pagadas_transferencia == 0)) or (v.observaciones == 'Pagos parciales' and not v.pagos_parciales) %}
+                                <a href="{{ url_for('editar_venta', venta_id=v.id) }}" class="btn btn-sm btn-outline-warning">Editar</a>
+                            {% endif %}
+                            <form action="{{ url_for('eliminar_venta', venta_id=v.id) }}" method="POST" data-confirm="¿Seguro deseas eliminar esta venta? Se devolverá el stock y se ajustará la caja si hubo pagos." class="d-inline">
                                 <button type="submit" class="btn btn-sm btn-outline-danger">Eliminar</button>
                             </form>
                         </div>

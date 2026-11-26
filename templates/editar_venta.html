@@ -30,7 +30,17 @@
                     <option value="Mixto" {% if 'Mixto' in (venta.observaciones or '') %}selected{% endif %}>Mixto</option>
                     <option value="Debiendo" {% if 'Debiendo' in (venta.observaciones or '') %}selected{% endif %}>Debiendo</option>
                     <option value="En Proceso" {% if 'En Proceso' in (venta.observaciones or '') %}selected{% endif %}>En Proceso</option>
+                    <option value="Cuotas" {% if venta.observaciones == 'Cuotas' %}selected{% endif %}>A cuotas</option>
+                    <option value="Pagos parciales" {% if venta.observaciones == 'Pagos parciales' %}selected{% endif %}>Pagos parciales</option>
                 </select>
+            </div>
+        </div>
+
+        <div id="contenedor_cuotas" class="row mb-3 g-3 {% if venta.observaciones != 'Cuotas' %}d-none{% endif %}">
+            <div class="col-md-6">
+                <label for="cantidad_cuotas" class="form-label fw-bold">Cantidad de cuotas mensuales</label>
+                <input type="number" id="cantidad_cuotas" name="cantidad_cuotas" class="form-control" min="1" max="60" value="{{ venta.cuotas|length or 3 }}">
+                <small class="text-muted">Vencen cada mes, a partir del mes siguiente.</small>
             </div>
         </div>
 
@@ -77,10 +87,16 @@
 <script>
 function toggleMixto(valor) {
     const contenedor = document.getElementById('contenedor_mixto');
+    const contenedorCuotas = document.getElementById('contenedor_cuotas');
     if (valor === 'Mixto') {
         contenedor.classList.remove('d-none');
     } else {
         contenedor.classList.add('d-none');
+    }
+    if (valor === 'Cuotas') {
+        contenedorCuotas.classList.remove('d-none');
+    } else {
+        contenedorCuotas.classList.add('d-none');
     }
 }
 </script>
