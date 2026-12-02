@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from calendar import monthrange
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import math
 import os
 import json
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify
@@ -256,10 +257,15 @@ def caja():
 def movimiento_caja():
     tipo_movimiento = request.form.get('tipo_movimiento')
     medio = request.form.get('medio')
-    monto = float(request.form.get('monto', 0.0) or 0.0)
+    try:
+        monto = float(request.form.get('monto', 0.0) or 0.0)
+    except (TypeError, ValueError):
+        flash("El monto debe ser un número mayor a 0.", "warning")
+        return redirect(url_for('caja'))
+
     concepto_input = request.form.get('concepto', '').strip()
 
-    if not monto.is_finite() or monto <= 0:
+    if not math.isfinite(monto) or monto <= 0:
         flash("El monto debe ser mayor a 0.", "warning")
         return redirect(url_for('caja'))
 
